@@ -1493,8 +1493,7 @@ function initBudgetDelegation() {
           if (!S.ms[S.month].budgets[t]) S.ms[S.month].budgets[t] = {};
           S.ms[S.month].budgets[t][cat.name] = val;
         } else {
-          // seedMonths 등: 전역 저장
-          cat[key] = val;
+          setCatSetting(cat, key, val, S.month);
         }
         resetMonthBudgets(S.month);
         save();
@@ -1664,9 +1663,23 @@ function appTotalForCat(catName, type) {
 // 당월 예산은 월초에 한 번 확정 → ms[month].budgets 에 저장.
 // 계산은 "해당 월 이전" 데이터만 사용하므로 당월 지출이 예산에 영향 없음.
 
+// 예산 방식(고정/평균)·누적 개월 수는 "변경한 달부터" 적용 → 이전 달 예산·여유자금 불변.
+// cat.hist = { 'YYYY-MM': {budgetType?, seedMonths?} }, 이력이 없는 과거 달은 cat의 기본값 사용.
+function catSetting(cat, key, month) {
+  const hist = cat.hist || {};
+  const from = Object.keys(hist).filter(m => m <= month && hist[m][key] !== undefined).sort().pop();
+  return from ? hist[from][key] : cat[key];
+}
+function setCatSetting(cat, key, val, month) {
+  if (!cat.hist) cat.hist = {};
+  if (!cat.hist[month]) cat.hist[month] = {};
+  cat.hist[month][key] = val;
+}
+
 function calcBudgetForSnapshot(cat, type, beforeMonth) {
-  if (cat.budgetType === 'none') return 0;
-  if (cat.budgetType === 'fixed') {
+  const budgetType = catSetting(cat, 'budgetType', beforeMonth);
+  if (budgetType === 'none') return 0;
+  if (budgetType === 'fixed') {
     const mv = ((S.ms[beforeMonth]||{}).budgets||{})[type]?.[cat.name];
     return mv !== undefined ? mv : (cat.seedAmt || 0);
   }
@@ -1674,7 +1687,7 @@ function calcBudgetForSnapshot(cat, type, beforeMonth) {
   // avg: 해당 월 저장값 우선, 없으면 cat.seedAmt
   const mv = ((S.ms[beforeMonth]||{}).budgets||{})[type]?.[cat.name];
   const seedAmt    = mv !== undefined ? mv : (cat.seedAmt || 0);
-  const seedMonths = cat.seedMonths || 0;
+  const seedMonths = catSetting(cat, 'seedMonths', beforeMonth) || 0;
 
   const pastTxs = S.txs.filter(x =>
     x.type === type &&
@@ -1721,8 +1734,9 @@ function getMonthBudget(catName, type, month) {
   month = month || S.month;
   const cat = cats(type).find(c => c.name === catName);
   if (!cat) return 0;
-  if (cat.budgetType === 'none') return 0;
-  if (cat.budgetType === 'fixed') {
+  const budgetType = catSetting(cat, 'budgetType', month);
+  if (budgetType === 'none') return 0;
+  if (budgetType === 'fixed') {
     // 해당 월 저장값 우선, 없으면 cat.seedAmt 기본값
     const mv = ((S.ms[month]||{}).budgets||{})[type]?.[catName];
     return mv !== undefined ? mv : (cat.seedAmt || 0);
@@ -1901,7 +1915,14 @@ function calcJointRemain(ms) {
 // ═══════════════════════════════════════════════
 //  MONTH NAV
 // ═══════════════════════════════════════════════
+// 달 이동 전: 입력 중인 값을 "현재 달"에 확정 (지연 저장이 이동한 달에 기록되는 것 방지)
+function commitMonthInputs() {
+  if (document.activeElement) document.activeElement.blur();
+  flushSettings();
+}
+
 function changeMonth(d) {
+  commitMonthInputs();
   const [y,m]=S.month.split('-').map(Number);
   const nd=new Date(y,m-1+d,1);
   S.month=`${nd.getFullYear()}-${String(nd.getMonth()+1).padStart(2,'0')}`;
@@ -2202,7 +2223,7 @@ function renderCatList(type, list) {
       : '';
     const typeBadge = c.budgetType==='none'
       ? ''
-      : c.budgetType==='fixed'
+      : catSetting(c,'budgetType',S.month)==='fixed'
         ? `<span style="font-size:9px;color:var(--g5);background:var(--g2);padding:1px 5px;border-radius:8px;margin-left:4px">고정</span>`
         : `<span style="font-size:9px;color:var(--p);background:var(--plt);padding:1px 5px;border-radius:8px;margin-left:4px">평균</span>`;
     const amtColor = isClosed ? 'var(--muted)' : isIncomeSurplus ? 'var(--ok)' : isOver ? 'var(--danger)' : 'var(--text)';
@@ -2720,7 +2741,7 @@ function renderBudgetSection(type) {
   document.getElementById(`set-${pfx}-budgets`).innerHTML=cats(type).map((c,i)=>{
     const isNone=c.budgetType==='none';
     const bud=getMonthBudget(c.name,type);
-    const isFixed=c.budgetType==='fixed';
+    const isFixed=catSetting(c,'budgetType',S.month)==='fixed';
 
     let fieldsHtml;
     if (isNone) {
@@ -2748,7 +2769,7 @@ function renderBudgetSection(type) {
             <div>
               <div style="font-size:12px; font-weight:600; margin-bottom:4px;">${gi('📅')} 누적 개월 수</div>
               <div style="display:flex; align-items:center; gap:6px;">
-                <input type="number" class="sinp" style="width:60px; text-align:center; padding:6px;" value="${c.seedMonths||''}" placeholder="0" onchange="updCatField('${type}',${i},'seedMonths',this.value)">
+                <input type="number" class="sinp" style="width:60px; text-align:center; padding:6px;" value="${catSetting(c,'seedMonths',S.month)||''}" placeholder="0" onchange="updCatField('${type}',${i},'seedMonths',this.value)">
                 <span style="font-size:12px; color:var(--text);">개월</span>
               </div>
             </div>
@@ -2890,17 +2911,21 @@ function saveNextAssetBal(assetId, val, nextMonth) {
   renderAssetSettings();
 }
 
-let _st;
+let _st = null;
 function saveSettingsDebounced() {
-  clearTimeout(_st); _st=setTimeout(()=>{
-    if(!S.ms[S.month]) S.ms[S.month]={};
-    S.ms[S.month].pAccBal   = parseInput(document.getElementById('set-p-acc'));
-    S.ms[S.month].pCashBal  = parseInput(document.getElementById('set-p-cash'));
-    S.ms[S.month].pPrevCard = parseInput(document.getElementById('set-p-prev-card'));
-    S.ms[S.month].jBal      = parseInput(document.getElementById('set-j-bal'));
-    save(); renderOv('personal'); renderOv('joint');
-    updateFlexPreview();
-  },400);
+  clearTimeout(_st);
+  _st = setTimeout(flushSettings, 400);
+}
+function flushSettings() {
+  if (_st === null) return; // 대기 중인 입력 없음
+  clearTimeout(_st); _st = null;
+  if(!S.ms[S.month]) S.ms[S.month]={};
+  S.ms[S.month].pAccBal   = parseInput(document.getElementById('set-p-acc'));
+  S.ms[S.month].pCashBal  = parseInput(document.getElementById('set-p-cash'));
+  S.ms[S.month].pPrevCard = parseInput(document.getElementById('set-p-prev-card'));
+  S.ms[S.month].jBal      = parseInput(document.getElementById('set-j-bal'));
+  save(); renderOv('personal'); renderOv('joint');
+  updateFlexPreview();
 }
 
 function setAssetLink(catName, assetId) {
@@ -2943,15 +2968,15 @@ async function delCat(type, i) {
 }
 
 function updCatField(type,i,key,val) {
-  cats(type)[i][key]=parseFloat(val)||0;
+  setCatSetting(cats(type)[i], key, parseFloat(val)||0, S.month);
   resetMonthBudgets(S.month);
   save(); renderOv(type); renderSettle(type); renderBudgetSection(type);
 }
 
 function setBudgetType(type, i, newType) {
   const c = cats(type)[i];
-  if (c.budgetType === newType) return;
-  c.budgetType = newType;
+  if (catSetting(c, 'budgetType', S.month) === newType) return;
+  setCatSetting(c, 'budgetType', newType, S.month);
   resetMonthBudgets(S.month);
   save(); renderOv(type); renderSettle(type); renderBudgetSection(type);
 }
@@ -3646,6 +3671,7 @@ function renderMonthPicker() {
 }
 
 function selectMonth(key) {
+  commitMonthInputs();
   S.month = key;
   ensureMonthBudgets(S.month);
   save(); render();
