@@ -393,6 +393,22 @@ merge: claude/consolidate-sdk-deployment-H1RJb - not something we can merge
 
 ---
 
+### 7.12 [2027-01-01] 당월 예산 설정이 전월 여유자금을 변경
+
+**증상**: 27년 1월 설정 탭에서 예산을 입력하면 26년 12월 여유자금이 바뀜.
+
+**원인**: 예산 금액은 `ms[month].budgets`에 월별 저장되지만, 같은 화면의 고정/평균 방식(`budgetType`)과 누적 개월 수(`seedMonths`)는 카테고리에 전역 저장되어 과거 달 예산까지 재계산됨. 또한 월초 잔고는 400ms 지연 저장 시점의 `S.month`에 기록되어, 입력 직후 달을 옮기면 이동한 달에 저장됨.
+
+**해결**:
+- `cat.hist['YYYY-MM']`에 변경한 달을 기준으로 저장, `catSetting(cat, key, month)`로 해당 월에 유효한 값 조회. 기존 데이터는 이력이 없으므로 `cat`의 기본값을 그대로 사용(마이그레이션 불필요).
+- `changeMonth`/`selectMonth` 시작 시 `commitMonthInputs()`로 대기 중인 입력을 현재 달에 확정.
+
+**예방책**:
+- ✅ 예산 계산에서 `cat.budgetType`(고정/평균 구분)·`cat.seedMonths`를 직접 읽거나 쓰지 말고 `catSetting`/`setCatSetting` 사용. (`none` 여부는 변경 불가 값이므로 직접 비교 가능)
+- ✅ 지연 저장은 달 이동 전에 반드시 flush.
+
+---
+
 ## 8. 문서 업데이트 트리거
 
 다음 작업을 수행한 경우 반드시 해당 문서를 업데이트하세요:
